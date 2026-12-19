@@ -1,0 +1,12 @@
+.git
+.github
+.venv
+.claude
+.env
+**/__pycache__
+data/pdfs/*
+data/index
+eval/results
+docs
+*.pdf
+start.bat

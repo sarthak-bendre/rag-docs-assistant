@@ -35,16 +35,22 @@ def clean(text: str) -> str:
     return text.strip()
 
 
-def read_pdf(path: Path) -> tuple[str, list[int]]:
+def read_doc(doc: "fitz.Document", max_pages: int | None = None) -> tuple[str, list[int]]:
     """Return the full document text and the character offset where each page starts."""
     parts, page_offsets, pos = [], [], 0
-    with fitz.open(path) as doc:
-        for page in doc:
-            page_offsets.append(pos)
-            txt = clean(page.get_text("text")) + "\n\n"
-            parts.append(txt)
-            pos += len(txt)
+    for i, page in enumerate(doc):
+        if max_pages is not None and i >= max_pages:
+            break
+        page_offsets.append(pos)
+        txt = clean(page.get_text("text")) + "\n\n"
+        parts.append(txt)
+        pos += len(txt)
     return "".join(parts), page_offsets
+
+
+def read_pdf(path: Path) -> tuple[str, list[int]]:
+    with fitz.open(path) as doc:
+        return read_doc(doc)
 
 
 def make_splitter() -> RecursiveCharacterTextSplitter:
@@ -56,11 +62,26 @@ def make_splitter() -> RecursiveCharacterTextSplitter:
 
 
 def chunk_pdf(path: Path, splitter=None) -> list[Chunk]:
-    splitter = splitter or make_splitter()
     text, page_offsets = read_pdf(path)
     if not text.strip():
         print(f"  ! no extractable text in {path.name} (scanned PDF? needs OCR) - skipped")
         return []
+    return chunk_text(path.name, text, page_offsets, splitter)
+
+
+def chunk_bytes(name: str, data: bytes, max_pages: int | None = None,
+                id_prefix: str = "") -> tuple[list[Chunk], int]:
+    """Chunk a PDF held in memory (used for uploads). Returns (chunks, pages read)."""
+    with fitz.open(stream=data, filetype="pdf") as doc:
+        text, page_offsets = read_doc(doc, max_pages)
+    if not text.strip():
+        return [], len(page_offsets)
+    return chunk_text(name, text, page_offsets, id_prefix=id_prefix), len(page_offsets)
+
+
+def chunk_text(name: str, text: str, page_offsets: list[int], splitter=None,
+               id_prefix: str = "") -> list[Chunk]:
+    splitter = splitter or make_splitter()
     chunks, start = [], -1
     for seq, piece in enumerate(splitter.split_text(text)):
         # Locate chunks strictly left-to-right so repeated text (headers, boilerplate)
@@ -70,8 +91,8 @@ def chunk_pdf(path: Path, splitter=None) -> list[Chunk]:
         end = start + len(piece) - 1
         p_start = bisect.bisect_right(page_offsets, start)
         p_end = bisect.bisect_right(page_offsets, end)
-        cid = hashlib.md5(f"{path.name}:{seq}".encode()).hexdigest()[:12]
-        chunks.append(Chunk(cid, piece, path.name, p_start, p_end))
+        cid = id_prefix + hashlib.md5(f"{name}:{seq}".encode()).hexdigest()[:12]
+        chunks.append(Chunk(cid, piece, name, p_start, p_end))
     return chunks
 
 

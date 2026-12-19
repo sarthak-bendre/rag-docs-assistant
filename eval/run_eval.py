@@ -9,6 +9,7 @@ Run:
   python -m eval.run_eval                       # retrieval metrics for all setups (no LLM needed)
   python -m eval.run_eval --generate            # + answers, abstention, RAGAS faithfulness
   python -m eval.run_eval --generate --setups hybrid hybrid+rerank
+  python -m eval.run_eval --setups hybrid+rerank multiquery   # multi-query needs the LLM for rewriting
 """
 import argparse
 import json
@@ -18,17 +19,19 @@ from pathlib import Path
 import pandas as pd
 
 from src.config import settings
-from src.generate import answer
+from src.generate import answer, rewrite_query
 from src.llm import get_chat_model
 from src.retrieve import Hit, Retriever
 
 EVAL_DIR = Path(__file__).resolve().parent
-SETUPS = {  # name -> (mode, rerank)
-    "vector": ("vector", False),
-    "bm25": ("bm25", False),
-    "hybrid": ("hybrid", False),
-    "hybrid+rerank": ("hybrid", True),
+SETUPS = {  # name -> (mode, rerank, multi-query expansion)
+    "vector": ("vector", False, False),
+    "bm25": ("bm25", False, False),
+    "hybrid": ("hybrid", False, False),
+    "hybrid+rerank": ("hybrid", True, False),
+    "multiquery": ("hybrid", True, True),  # LLM writes 2 extra phrasings, all fused with RRF
 }
+DEFAULT_SETUPS = ["vector", "bm25", "hybrid", "hybrid+rerank"]
 
 
 def load_qa(path: Path) -> list[dict]:
@@ -62,7 +65,8 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--qa", type=Path, default=EVAL_DIR / "qa_pairs.jsonl")
     ap.add_argument("--k", type=int, default=5)
-    ap.add_argument("--setups", nargs="+", default=list(SETUPS), choices=list(SETUPS))
+    ap.add_argument("--setups", nargs="+", default=DEFAULT_SETUPS, choices=list(SETUPS))
+    ap.add_argument("--pause", type=float, default=2.5, help="seconds between LLM rewrite calls (multiquery)")
     ap.add_argument("--generate", action="store_true", help="also generate answers + RAGAS faithfulness")
     args = ap.parse_args()
 
@@ -72,23 +76,28 @@ def main() -> None:
     print(f"{len(qa)} questions ({len(answerable)} answerable, {len(unanswerable)} unanswerable)")
 
     retriever = Retriever()
-    llm = get_chat_model() if args.generate else None
+    needs_llm = args.generate or any(SETUPS[s][2] for s in args.setups)
+    llm = get_chat_model() if needs_llm else None
     summary, per_q = [], []
 
     for name in args.setups:
-        mode, rerank = SETUPS[name]
+        mode, rerank, expand = SETUPS[name]
         print(f"\n=== {name} ===")
         ranks, latencies, ragas_rows, abstain_ok = [], [], [], []
         for q in qa:
             t0 = time.perf_counter()
             if args.generate:
-                ans = answer(q["question"], retriever, llm, k=args.k, mode=mode, rerank=rerank)
+                ans = answer(q["question"], retriever, llm, k=args.k, mode=mode, rerank=rerank, expand=expand)
                 hits = ans.hits
             else:
-                hits = retriever.search(q["question"], k=args.k, mode=mode, rerank=rerank)
+                extra = rewrite_query(q["question"], llm)[1] if expand else None
+                hits = retriever.search(q["question"], k=args.k, mode=mode, rerank=rerank, extra_queries=extra)
             latencies.append(time.perf_counter() - t0)
+            if expand:
+                time.sleep(args.pause)  # stay under free-tier rate limits (not counted in latency)
 
             row = {"setup": name, "id": q["id"], "question": q["question"],
+                   "extra_queries": " | ".join((ans.queries if args.generate else extra) or []) if expand else "",
                    "retrieved": "; ".join(f"{h.source} {h.page_label}" for h in hits)}
             if q.get("source"):
                 r = first_relevant_rank(hits, q)

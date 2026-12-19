@@ -32,6 +32,21 @@ class Settings:
     judge_provider: str = os.getenv("JUDGE_PROVIDER", os.getenv("LLM_PROVIDER", "ollama"))
     judge_model: str = os.getenv("JUDGE_MODEL", os.getenv("LLM_MODEL", "llama3.2:3b"))
     ollama_base_url: str = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
+    # Optional separate (smaller, cheaper) model for query rewriting; empty = use the answer model
+    rewrite_model: str = os.getenv("REWRITE_MODEL", "")
+
+    # Public demo mode (Hugging Face Space): cloud LLM only + usage limits that protect the API quota.
+    # Each question costs up to 2 LLM calls (rewrite + answer); 400/day = at most 800 calls, which fits a
+    # 1,000 requests/day free tier. The hourly cap spreads that budget over the day.
+    demo_mode: bool = os.getenv("DEMO_MODE", "0").lower() in ("1", "true", "yes")
+    demo_questions_per_session: int = int(os.getenv("DEMO_QUESTIONS_PER_SESSION", 20))
+    demo_questions_per_hour: int = int(os.getenv("DEMO_QUESTIONS_PER_HOUR", 30))
+    demo_questions_per_day: int = int(os.getenv("DEMO_QUESTIONS_PER_DAY", 400))
+
+    # Uploads are indexed in memory for the current session only
+    upload_max_mb: int = int(os.getenv("UPLOAD_MAX_MB", 25))
+    upload_max_pages: int = int(os.getenv("UPLOAD_MAX_PAGES", 300))
+    upload_max_files: int = int(os.getenv("UPLOAD_MAX_FILES", 3))
 
     @property
     def chunks_path(self) -> Path:

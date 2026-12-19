@@ -1,0 +1,15 @@
+# Runtime dependencies (what the app / Docker image needs). Evaluation extras are in requirements.txt.
+pymupdf>=1.24
+sentence-transformers>=3.0
+chromadb>=0.5
+rank-bm25>=0.2.2
+tiktoken>=0.7
+numpy
+# ragas 0.4.x imports modules removed in LangChain 1.x, so keep LangChain on 0.3
+langchain-core>=0.3,<0.4
+langchain-text-splitters>=0.3,<0.4
+langchain-ollama>=0.3,<0.4
+langchain-groq>=0.3,<0.4
+streamlit>=1.38
+requests
+python-dotenv
